@@ -1,8 +1,7 @@
-"""استوديو التعليق الصوتي - Streamlit edition.
+"""استوديو التعليق الصوتي — Streamlit edition.
 
-Upload a voiceover, get a cleaned, levelled, edited-back version:
-silence trimmed naturally, breaths reduced, noise/hum removed,
-loudness normalised and peak limited. Exports WAV 24-bit + MP3 320.
+ارفع التعليق الصوتي، جرّب الإعدادات على أول ٢٠ ثانية في ثواني، وبعد ما تعتمدها
+طبّقها على الملف كله ونزّل WAV + MP3.
 """
 import os
 import tempfile
@@ -21,8 +20,7 @@ CSS = """
 html, body, [class*="css"], .stApp { font-family:'Tajawal',-apple-system,'Segoe UI',Tahoma,sans-serif; }
 .stApp { background: radial-gradient(900px 500px at 85% -10%, rgba(99,102,241,.18), transparent 60%),
   radial-gradient(800px 500px at 10% 0%, rgba(34,211,238,.10), transparent 55%), #080b12; }
-h1, h2, h3 { letter-spacing:-.2px; }
-.block-container { max-width: 880px; padding-top: 2.2rem; }
+.block-container { max-width: 900px; padding-top: 2rem; }
 .hero { background:linear-gradient(180deg,#0f1520,#131b28); border:1px solid #1e2836; border-radius:18px;
   padding:20px 22px; margin-bottom:18px; }
 .hero h1 { font-size:26px; margin:0 0 6px; font-weight:800; }
@@ -30,8 +28,10 @@ h1, h2, h3 { letter-spacing:-.2px; }
 div[data-testid="stMetric"] { background:#0b111a; border:1px solid #1e2836; border-radius:12px; padding:10px 14px; }
 div[data-testid="stMetricValue"] { font-size:20px; }
 div[data-testid="stMetricLabel"] { color:#8b97a8; }
-.stDownloadButton button, .stButton button { border-radius:12px; font-weight:800; }
-.stDownloadButton button { background:linear-gradient(120deg,#818cf8,#22d3ee); color:#06121c; border:0; }
+.stDownloadButton button { background:linear-gradient(120deg,#818cf8,#22d3ee) !important; border:0 !important;
+  border-radius:12px !important; font-weight:800 !important; }
+.stDownloadButton button, .stDownloadButton button * { color:#06121c !important; }
+.stButton button { border-radius:12px; font-weight:800; }
 code { color:#a5b4fc !important; }
 </style>
 """
@@ -41,41 +41,44 @@ st.markdown(
     """
 <div class="hero">
   <h1>🎙️ استوديو التعليق الصوتي</h1>
-  <p>ارفع التعليق الصوتي وارجع نزّل نسخة احترافية: الصمت بيتقص بشكل طبيعي من غير ما يقطع أواخر الكلمات،
-  أنفاس النفس بتتخفف، الضوضاء والهمهمة بتتشال، والمستوى بيتوحد ويطلع WAV و MP3 جاهزين للمونتاج.</p>
+  <p>ارفع التعليق الصوتي، جرّب الإعدادات على أول ٢٠ ثانية في ثواني، ولما تعجبك طبّقها على الملف كله.
+  الصمت بيتقص، أنفاس النفس بتتخفف، الضوضاء والهمهمة بتتشال، والمستوى بيتوحد ويطلع WAV و MP3.</p>
 </div>
 """,
     unsafe_allow_html=True,
 )
 
 MAX_MB = 300
-up = st.file_uploader(
-    "ارفع ملف التعليق الصوتي (WAV / MP3 / M4A / AAC / OGG / FLAC)",
-    type=["wav", "mp3", "m4a", "aac", "ogg", "flac", "wma", "opus"],
-    accept_multiple_files=False,
-)
 
-c1, c2 = st.columns(2)
-with c1:
-    silence = st.selectbox("إزالة الصمت", ["natural", "tight", "verytight"],
-                           format_func=lambda v: {"natural": "طبيعي (أنصح بيه)",
-                                                  "tight": "مركّز", "verytight": "حاد"}[v])
-    denoise = st.selectbox("تنظيف الضوضاء والهمهمة", ["on", "off"],
-                           format_func=lambda v: {"on": "مفتوح", "off": "مغلق"}[v])
-with c2:
-    breaths = st.selectbox("أنفاس النفس", ["strong", "soft", "mute", "off"],
-                           format_func=lambda v: {"strong": "قوي (أنصح بيه)", "soft": "خفيف",
-                                                  "mute": "حذف تام", "off": "بدون"}[v])
-    loudness = st.selectbox("مستوى الصوت النهائي", ["-16", "-14", "-18"],
-                            format_func=lambda v: f"{v} LUFS")
-
-go = st.button("نظّف التسجيل", type="primary", use_container_width=True, disabled=up is None)
-
+if "src" not in st.session_state:
+    st.session_state.src = None
 if "res" not in st.session_state:
     st.session_state.res = None
+if "preview" not in st.session_state:
+    st.session_state.preview = None
+
+
+
+def wave_svg(vals, color="#22d3ee", h=72, w=800):
+    vals = list(vals or [])
+    if not vals:
+        return ""
+    n = len(vals)
+    mid = h / 2.0
+    top, bot = [], []
+    for i, v in enumerate(vals):
+        x = i * w / max(1, n - 1)
+        amp = max(0.5, float(v) * (mid - 4))
+        top.append(f"{x:.1f},{mid - amp:.1f}")
+        bot.append(f"{x:.1f},{mid + amp:.1f}")
+    pts = " ".join(top + bot[::-1])
+    return (f'<svg viewBox="0 0 {w} {h}" preserveAspectRatio="none" '
+            f'style="width:100%;height:{h}px;display:block">'
+            f'<polygon points="{pts}" fill="{color}" fill-opacity="0.85"/></svg>')
 
 
 def human(n):
+    n = float(n)
     for u in ("بايت", "كيلو", "ميجا", "جيجا"):
         if n < 1024:
             return f"{n:.0f} {u}" if u == "بايت" else f"{n:.1f} {u}"
@@ -88,67 +91,136 @@ def mmss(s):
     return f"{s // 60}:{s % 60:02d}"
 
 
-if go and up is not None:
-    job = uuid.uuid4().hex[:12]
-    work = tempfile.mkdtemp(prefix="ac_")
-    ext = os.path.splitext(up.name)[1].lower() or ".audio"
-    src = os.path.join(work, "source" + ext)
-    with open(src, "wb") as f:
-        while True:
-            chunk = up.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    size = os.path.getsize(src)
-    if size > MAX_MB * 1024 * 1024:
-        st.error(f"الملف أكبر من {MAX_MB} ميجا")
-        st.stop()
+up = st.file_uploader(
+    "ارفع ملف التعليق الصوتي (WAV / MP3 / M4A / AAC / OGG / FLAC)",
+    type=["wav", "mp3", "m4a", "aac", "ogg", "flac", "wma", "opus"],
+    accept_multiple_files=False,
+)
 
-    bar = st.progress(0, text="بجهّز الملف")
+if up is not None:
+    key = f"{up.name}:{up.size}"
+    if st.session_state.src is None or st.session_state.src.get("key") != key:
+        d = tempfile.mkdtemp(prefix="ac_")
+        ext = os.path.splitext(up.name)[1].lower() or ".audio"
+        path = os.path.join(d, "source" + ext)
+        with open(path, "wb") as f:
+            while True:
+                chunk = up.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+        size = os.path.getsize(path)
+        if size > MAX_MB * 1024 * 1024:
+            st.error(f"الملف أكبر من {MAX_MB} ميجا")
+            st.stop()
+        st.session_state.src = {"key": key, "dir": d, "path": path, "size": size, "name": up.name}
+        st.session_state.res = None
+        st.session_state.preview = None
+    src = st.session_state.src
+    st.caption(f"📁 {src['name']} · {human(src['size'])}")
+
+c1, c2 = st.columns(2)
+with c1:
+    silence = st.selectbox("إزالة الصمت", ["natural", "tight", "verytight"],
+                           format_func=lambda v: {"natural": "طبيعي",
+                                                  "tight": "مركّز", "verytight": "حاد"}[v])
+    denoise = st.selectbox("تنظيف الضوضاء والهمهمة", ["on", "off"],
+                           format_func=lambda v: {"on": "مفتوح", "off": "مغلق"}[v])
+with c2:
+    breaths = st.selectbox("أنفاس النفس", ["strong", "soft", "mute", "off"],
+                           format_func=lambda v: {"strong": "قوي", "soft": "خفيف",
+                                                  "mute": "حذف تام", "off": "بدون"}[v])
+    loudness = st.selectbox("مستوى الصوت النهائي", ["-16", "-14", "-18"],
+                            format_func=lambda v: f"{v} LUFS")
+
+gap = st.slider("مدة الفاصل بين الجمل (ثانية)", 0.0, 0.5, 0.05, 0.01,
+                help="٠ = جملة ورا جملة على طول. ٠.٠٥ افتراضي. كبّرها لو عايز نفس أطول بين الجمل.")
+
+params = {"silence": silence, "breaths": breaths, "denoise": denoise,
+          "loudness": float(loudness), "compress": "on", "gap": float(gap)}
+
+b1, b2 = st.columns(2)
+preview_clicked = b1.button("👂 معاينة أول ٢٠ ثانية", use_container_width=True,
+                            disabled=up is None)
+full_clicked = b2.button("⚡ طبّق على الملف كله", type="primary", use_container_width=True,
+                         disabled=up is None)
+
+if preview_clicked and up is not None:
+    src = st.session_state.src
+    work = os.path.join(src["dir"], "preview")
+    os.makedirs(work, exist_ok=True)
+    bar = st.progress(0, text="بجهّز المعاينة")
     t0 = time.time()
     try:
-        metrics = ac.process(src, work,
-                             {"silence": silence, "breaths": breaths, "denoise": denoise,
-                              "loudness": float(loudness), "compress": "on"},
-                             progress=lambda p, m: bar.progress(min(99, int(p)), text=m))
+        m = ac.process(src["path"], work, dict(params, max_seconds=20),
+                       progress=lambda p, msg: bar.progress(min(99, int(p)), text=msg))
+        bar.progress(100, text="المعاينة جاهزة")
+        st.session_state.preview = {"metrics": m, "work": work, "params": dict(params),
+                                    "took": time.time() - t0}
+    except Exception as exc:  # noqa: BLE001
+        st.error("حصل خطأ في المعاينة: " + str(exc)[:300])
+
+pv = st.session_state.preview
+if pv:
+    m = pv["metrics"]
+    st.markdown("**المعاينة (أول ٢٠ ثانية بالإعدادات الحالية)**")
+    st.audio(os.path.join(pv["work"], "clean.mp3"))
+    x1, x2, x3, x4 = st.columns(4)
+    x1.metric("المدة", f"{mmss(m['duration_out'])} / {mmss(m['duration_in'])}")
+    x2.metric("صمت اتشال", f"{m['silence_pct']}%")
+    x3.metric("أنفاس", m["breaths"])
+    x4.metric("المستوى", f"{m['lufs_after']} LUFS")
+    st.caption(f"الفاصل المستخدم {m['gap']} ثانية · اتعملت في {pv['took']:.1f} ثانية. "
+               "لو غيّرت أي إعداد اضغط «معاينة» تاني، ولما تعتمدها اضغط «طبّق على الملف كله».")
+
+if full_clicked and up is not None:
+    src = st.session_state.src
+    work = os.path.join(src["dir"], "full")
+    os.makedirs(work, exist_ok=True)
+    bar = st.progress(0, text="بجهّز الملف كله")
+    t0 = time.time()
+    try:
+        m = ac.process(src["path"], work, dict(params),
+                       progress=lambda p, msg: bar.progress(min(99, int(p)), text=msg))
         bar.progress(100, text="تم")
+        st.session_state.res = {"metrics": m, "work": work, "took": time.time() - t0,
+                                "src": src["path"], "size": src["size"]}
     except Exception as exc:  # noqa: BLE001
         st.error("حصل خطأ: " + str(exc)[:300])
-        st.stop()
-    took = time.time() - t0
-
-    st.session_state.res = {"job": job, "work": work, "metrics": metrics,
-                            "took": took, "name": up.name, "size": size,
-                            "before_src": src}
 
 res = st.session_state.res
 if res:
     m = res["metrics"]
-    st.success(f"خلصت في {res['took']:.0f} ثانية — {human(res['size'])} دخلت، "
-               f"{human(m['wav_bytes'])} WAV + {human(m['mp3_bytes'])} MP3 طلعوا.")
-
+    st.success(f"خلصت في {res['took']:.0f} ثانية — {mmss(m['duration_in'])} بقت {mmss(m['duration_out'])}.")
     a1, a2, a3 = st.columns(3)
     a1.metric("المدة قبل", mmss(m["duration_in"]))
     a2.metric("المدة بعد", mmss(m["duration_out"]))
     a3.metric("صمت اتشال", f"{m['silence_pct']}%")
-    b1, b2, b3 = st.columns(3)
-    b1.metric("أنفاس معالَجة", m["breaths"])
-    b2.metric("تقليل الضوضاء", f"{max(0, round(m['noise_gain_db']))} dB")
-    b3.metric("المستوى", f"{m['lufs_after']} LUFS")
+    b3, b4, b5 = st.columns(3)
+    b3.metric("أنفاس معالَجة", m["breaths"])
+    b4.metric("تقليل الضوضاء", f"{max(0, round(m['noise_gain_db']))} dB")
+    b5.metric("المستوى", f"{m['lufs_after']} LUFS")
 
-    chips = [f"الصمت: {m['silence_mode']}", f"النفس: {m['breath_mode']}",
-             f"أعلى قمة {m['peak_after']} dB"]
+    chips = [f"الفاصل {m['gap']} ث", f"النفس: {m['breath_mode']}", f"أعلى قمة {m['peak_after']} dB"]
     if m.get("hum"):
         chips.append(f"همهمة {m['hum']:.0f} هرتز اتشالت")
     st.caption(" · ".join(chips))
 
     st.markdown("**قبل / بعد**")
-    st.area_chart({"قبل": m["wave_before"], "بعد": m["wave_after"]}, height=150)
-
+    st.markdown(
+        '<div style="background:#0b111a;border:1px solid #1e2836;border-radius:12px;padding:10px 12px;margin-bottom:10px">'
+        '<div style="color:#8b97a8;font-size:12px;margin-bottom:4px">قبل</div>'
+        + wave_svg(m.get("wave_before"), "#64748b")
+        + '</div><div style="background:#0b111a;border:1px solid #1e2836;border-radius:12px;padding:10px 12px">'
+        '<div style="color:#8b97a8;font-size:12px;margin-bottom:4px">بعد</div>'
+        + wave_svg(m.get("wave_after"), "#22d3ee")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
     cc1, cc2 = st.columns(2)
     with cc1:
         st.caption("الأصلي")
-        st.audio(res["before_src"])
+        st.audio(res["src"])
     with cc2:
         st.caption("النظيف")
         st.audio(os.path.join(res["work"], "clean.mp3"))
@@ -164,4 +236,3 @@ if res:
             st.download_button("⬇️ تنزيل MP3 320", f.read(),
                                file_name="voiceover-clean.mp3", mime="audio/mpeg",
                                use_container_width=True)
-
