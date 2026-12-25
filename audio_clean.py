@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
+import shutil
 import subprocess
 
 import numpy as np
@@ -20,6 +22,52 @@ from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import butter, iirnotch, lfilter, sosfilt, sosfiltfilt
 
 EPS = 1e-12
+
+
+def _ffmpeg_bin() -> str:
+    p = shutil.which("ffmpeg")
+    if p:
+        return p
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001
+        return "ffmpeg"
+
+
+def _ffprobe_bin():
+    return shutil.which("ffprobe")
+
+
+FFMPEG = _ffmpeg_bin()
+
+
+def _probe_via_ffmpeg(path: str) -> dict:
+    """Metadata from ffmpeg's banner when ffprobe is not installed."""
+    out = subprocess.run([FFMPEG, "-hide_banner", "-i", path],
+                         capture_output=True, text=True).stderr or ""
+    dur = 0.0
+    sr, ch = 44100, 1
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", out)
+    if m:
+        dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    m = re.search(r"Audio:\s*([^\n]*)", out)
+    if m:
+        line = m.group(1)
+        hz = re.search(r"(\d+)\s*Hz", line)
+        if hz:
+            sr = int(hz.group(1))
+        if "mono" in line:
+            ch = 1
+        elif "stereo" in line:
+            ch = 2
+        else:
+            nch = re.search(r"(\d+)\s*channels", line)
+            if nch:
+                ch = int(nch.group(1))
+    return {"duration": dur, "sr": sr, "ch": ch, "codec": None,
+            "bit_rate": 0, "size": os.path.getsize(path) if os.path.exists(path) else 0}
+
 NFFT = 1024
 HOP = 256
 
@@ -27,32 +75,31 @@ HOP = 256
 # --------------------------------------------------------------------- io ---
 
 def probe(path: str) -> dict:
-    p = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
-        capture_output=True, text=True,
-    )
-    if p.returncode != 0:
+    fp = _ffprobe_bin()
+    if fp:
+        p = subprocess.run([fp, "-v", "error", "-print_format", "json",
+                            "-show_format", "-show_streams", path],
+                           capture_output=True, text=True)
+        if p.returncode == 0:
+            d = json.loads(p.stdout or "{}")
+            a = next((x for x in d.get("streams", []) if x.get("codec_type") == "audio"), None)
+            if a is None:
+                raise RuntimeError("this file has no audio track")
+            fmt = d.get("format", {})
+            dur = float(a.get("duration") or fmt.get("duration") or 0)
+            return {"duration": dur, "sr": int(a["sample_rate"]), "ch": int(a["channels"]),
+                    "codec": a.get("codec_name"), "bit_rate": int(float(fmt.get("bit_rate") or 0)),
+                    "size": int(float(fmt.get("size") or 0))}
+    info = _probe_via_ffmpeg(path)
+    if info["duration"] <= 0:
         raise RuntimeError("cannot read this audio file")
-    d = json.loads(p.stdout or "{}")
-    a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
-    if a is None:
-        raise RuntimeError("this file has no audio track")
-    fmt = d.get("format", {})
-    dur = float(a.get("duration") or fmt.get("duration") or 0)
-    return {
-        "duration": dur,
-        "sr": int(a["sample_rate"]),
-        "ch": int(a["channels"]),
-        "codec": a.get("codec_name"),
-        "bit_rate": int(float(fmt.get("bit_rate") or 0)),
-        "size": int(float(fmt.get("size") or 0)),
-    }
+    return info
 
 
 def decode(path: str, sr: int, ch: int, tmpdir: str) -> np.ndarray:
     """Decode to float32 without ever holding two full copies of the signal."""
     raw = os.path.join(tmpdir, "in.f32")
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", path, "-vn",
+    cmd = [FFMPEG, "-v", "error", "-y", "-i", path, "-vn",
            "-f", "f32le", "-acodec", "pcm_f32le", "-ar", str(sr), "-ac", str(ch), raw]
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
@@ -97,7 +144,7 @@ def encode(x: np.ndarray, sr: int, out_path: str, fmt: str, tmpdir: str = None) 
         step = 4_000_000
         for s0 in range(0, len(x), step):
             f.write(np.ascontiguousarray(x[s0:s0 + step], dtype="<f4").tobytes())
-    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
+    cmd = [FFMPEG, "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
            "-i", raw, *codec, out_path]
     p = subprocess.run(cmd, capture_output=True)
     try:
