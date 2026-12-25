@@ -13,6 +13,21 @@ import streamlit as st
 import audio_clean as ac
 
 st.set_page_config(page_title="استوديو التعليق الصوتي", page_icon="🎙️", layout="centered")
+RTL_CSS = """
+<style>
+html, body, .stApp { direction: rtl; }
+[data-testid="stAppViewContainer"], [data-testid="stMain"], section.main, .main, .block-container,
+[data-testid="stVerticalBlock"], [data-testid="stHorizontalBlock"], [data-testid="stTabs"] { direction: rtl; }
+.stMarkdown, .stMarkdown p, .stMarkdown li, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3,
+[data-testid="stWidgetLabel"], label, [data-testid="stCaptionContainer"], [data-testid="stMetricLabel"],
+[data-testid="stMetricValue"], [data-testid="stAlert"], .stAlert { direction: rtl; text-align: right; }
+input, textarea, [data-baseweb="select"] { direction: rtl; text-align: right; }
+[data-testid="stSliderTickBar"] { direction: rtl; }
+.stButton button, .stDownloadButton button { direction: rtl; }
+</style>
+"""
+st.markdown(RTL_CSS, unsafe_allow_html=True)
+
 
 CSS = """
 <style>
