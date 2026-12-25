@@ -19,7 +19,7 @@ import subprocess
 
 import numpy as np
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
-from scipy.signal import butter, iirnotch, lfilter, sosfilt, sosfiltfilt
+from scipy.signal import butter, iirnotch, lfilter, sosfilt, sosfiltfilt, tf2sos
 
 EPS = 1e-12
 
@@ -96,37 +96,53 @@ def probe(path: str) -> dict:
     return info
 
 
-def decode(path: str, sr: int, ch: int, tmpdir: str) -> np.ndarray:
-    """Decode to float32 without ever holding two full copies of the signal."""
+def decode(path: str, sr: int, ch: int, tmpdir: str, max_seconds: float = None) -> np.ndarray:
+    """Decode to float32 through a temp file, streaming blocks into one array.
+
+    Nothing larger than the final array is resident: no second copy and no
+    full-file memory map (whose pages would count against RSS).
+    """
     raw = os.path.join(tmpdir, "in.f32")
-    cmd = [FFMPEG, "-v", "error", "-y", "-i", path, "-vn",
-           "-f", "f32le", "-acodec", "pcm_f32le", "-ar", str(sr), "-ac", str(ch), raw]
+    cmd = [FFMPEG, "-v", "error", "-y", "-i", path, "-vn"]
+    if max_seconds:
+        cmd += ["-t", f"{float(max_seconds):.3f}"]
+    cmd += ["-f", "f32le", "-acodec", "pcm_f32le", "-ar", str(sr), "-ac", str(ch), raw]
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError("cannot decode this audio file: " + (p.stderr or "").strip()[:200])
     try:
-        mm = np.memmap(raw, dtype="<f4", mode="r")
-        n = mm.size // ch
+        nbytes = os.path.getsize(raw)
+        n = nbytes // (4 * ch)
         if n < 1:
             raise RuntimeError("the file is empty")
-        mm = mm[: n * ch].reshape(n, ch)
         keep = list(range(ch))
         if ch == 2:
-            # mp3 joint stereo leaves tiny channel differences: sample the middle
-            mid = max(0, n // 2 - sr * 30)
-            seg = np.asarray(mm[mid: mid + sr * 60])
+            off = max(0, n // 2 - sr * 30) * 4 * ch
+            with open(raw, "rb") as f:
+                f.seek(off)
+                buf = f.read(min(nbytes - off, sr * 60 * 4 * ch))
+            seg = np.frombuffer(buf, dtype="<f4").reshape(-1, 2)
             if len(seg):
                 ref = float(np.mean(np.abs(seg[:, 0]))) + 1e-9
                 if float(np.mean(np.abs(seg[:, 0] - seg[:, 1]))) / ref < 0.02:
                     keep = [0]
         x = np.empty((n, len(keep)), dtype=np.float32)
-        step = 4_000_000
-        for s0 in range(0, n, step):
-            s1 = min(n, s0 + step)
-            block = np.asarray(mm[s0:s1])
-            for j, c in enumerate(keep):
-                x[s0:s1, j] = block[:, c]
-        del mm
+        pos = 0
+        with open(raw, "rb") as f:
+            while pos < n:
+                k = min(4_000_000, n - pos)
+                buf = f.read(k * 4 * ch)
+                if not buf:
+                    break
+                k = len(buf) // (4 * ch)
+                if k <= 0:
+                    break
+                block = np.frombuffer(buf, dtype="<f4", count=k * ch).reshape(k, ch)
+                for j, c in enumerate(keep):
+                    x[pos:pos + k, j] = block[:, c]
+                pos += k
+        if pos < n:
+            x = x[:pos]
     finally:
         try:
             os.remove(raw)
@@ -158,16 +174,18 @@ def encode(x: np.ndarray, sr: int, out_path: str, fmt: str, tmpdir: str = None) 
 # --------------------------------------------------------------- analysis ---
 
 def frame_db(x: np.ndarray, sr: int, win_s: float = 0.02, hop_s: float = 0.01):
-    """Frame level in dBFS (mean power per frame), 10 ms hop."""
-    mono = x.mean(axis=1) if x.ndim > 1 else x
+    """Frame level in dBFS (mean power per frame), 10 ms hop. Blockwise."""
     win = max(16, int(win_s * sr))
     hop = max(1, int(hop_s * sr))
-    n = 1 + max(0, (len(mono) - win)) // hop
+    n = 1 + max(0, (len(x) - win)) // hop
     out = np.empty(max(n, 1), dtype=np.float32)
     fpb = 20000
     for f0 in range(0, n, fpb):
         f1 = min(n, f0 + fpb)
-        seg = mono[f0 * hop: f1 * hop + win].astype(np.float32)
+        seg = x[f0 * hop: f1 * hop + win]
+        if seg.ndim > 1:
+            seg = seg.mean(axis=1)
+        seg = seg.astype(np.float32, copy=False)
         cs = np.cumsum(seg * seg, dtype=np.float64)
         cs = np.concatenate(([0.0], cs))
         starts = np.arange(f0, f1) * hop - f0 * hop
@@ -177,8 +195,10 @@ def frame_db(x: np.ndarray, sr: int, win_s: float = 0.02, hop_s: float = 0.01):
 
 def detect_hum(x: np.ndarray, sr: int):
     """Return (fundamental, ratio) when a mains hum is clearly present."""
-    mono = x.mean(axis=1) if x.ndim > 1 else x
-    seg = mono[: min(len(mono), int(20 * sr))]
+    mono = x[:, 0] if x.ndim > 1 else x
+    mid = len(mono) // 2
+    a = max(0, mid - int(10 * sr))
+    seg = mono[a: min(len(mono), a + int(20 * sr))]
     if len(seg) < sr:
         return None
     n = 1 << int(math.ceil(math.log2(len(seg))))
@@ -204,19 +224,11 @@ def detect_hum(x: np.ndarray, sr: int):
 
 
 def remove_dc_hum(x: np.ndarray, sr: int) -> tuple[np.ndarray, dict]:
+    """DC + mains hum + rumble in one streamed pass (memory flat)."""
     info = {"hum": None, "hum_db": 0.0}
-    x = x - x.mean(axis=0, keepdims=True)
-    sos = butter(2, 70.0 / (sr / 2), btype="highpass", output="sos")
-    if 64 < len(x) <= 4_000_000:
-        x = sosfiltfilt(sos, x, axis=0).astype(np.float32, copy=False)
-    else:
-        zi = np.zeros((sos.shape[0], 2, x.shape[1]))
-        step = int(20 * sr)
-        for s0 in range(0, len(x), step):
-            s1 = min(len(x), s0 + step)
-            y, zi = sosfilt(sos, x[s0:s1], axis=0, zi=zi)
-            x[s0:s1] = y
+    x -= x.mean(axis=0, keepdims=True)
     hum = detect_hum(x, sr)
+    sections = [butter(2, 70.0 / (sr / 2), btype="highpass", output="sos")]
     if hum:
         f0, ratio = hum
         info["hum"] = f0
@@ -226,7 +238,17 @@ def remove_dc_hum(x: np.ndarray, sr: int) -> tuple[np.ndarray, dict]:
             if f >= sr / 2 - 150:
                 break
             b, a = iirnotch(f / (sr / 2), 30.0)
-            x = lfilter(b, a, x, axis=0).astype(np.float32, copy=False)
+            sections.append(tf2sos(b, a))
+    sos = np.vstack(sections)
+    if len(x) <= 4_000_000:
+        x = sosfilt(sos, x, axis=0).astype(np.float32, copy=False)
+    else:
+        zi = np.zeros((sos.shape[0], 2, x.shape[1]))
+        step = int(20 * sr)
+        for s0 in range(0, len(x), step):
+            s1 = min(len(x), s0 + step)
+            y, zi = sosfilt(sos, x[s0:s1], axis=0, zi=zi)
+            x[s0:s1] = y
     return x, info
 
 
@@ -285,7 +307,6 @@ def denoise(x: np.ndarray, sr: int, noise_psd: np.ndarray,
         return x
     ch = x.shape[1]
     win = np.hanning(NFFT).astype(np.float32)
-    # synthesis normalisation constant (COLA) measured once
     probe_len = NFFT * 8
     ones = np.zeros(probe_len + NFFT, dtype=np.float32)
     nf_t = 1 + (probe_len - NFFT) // HOP
@@ -294,10 +315,9 @@ def denoise(x: np.ndarray, sr: int, noise_psd: np.ndarray,
         ones[j * HOP: j * HOP + nf_t * HOP] += np.tile(w2[j], nf_t)
     cola = float(ones[probe_len // 2]) or 1.0
 
-    if out_path:
-        y = np.memmap(out_path, mode="w+", dtype="<f4", shape=x.shape)
-    else:
-        y = np.zeros_like(x)
+    fh = open(out_path, "wb") if out_path else None
+    y = None if fh else np.zeros_like(x)
+    pending = np.zeros((NFFT, ch), dtype=np.float32)
     nf_total = 1 + (n - NFFT) // HOP
     fpb = 3000
     gmin = 10.0 ** (floor_db / 20.0)
@@ -305,8 +325,8 @@ def denoise(x: np.ndarray, sr: int, noise_psd: np.ndarray,
         f1 = min(nf_total, f0 + fpb)
         starts = np.arange(f0, f1) * HOP
         idx = starts[:, None] + np.arange(NFFT)[None, :]
-        frames = x[idx]                                   # (nf, NFFT, ch)
-        S = np.fft.rfft(frames * win[:, None], axis=1)    # (nf, bins, ch)
+        frames = x[idx]
+        S = np.fft.rfft(frames * win[:, None], axis=1)
         M = np.abs(S)
         Mg = M.max(axis=2) if ch > 1 else M[:, :, 0]
         g = 1.0 - strength * noise_psd[None, :] / np.maximum(Mg, EPS)
@@ -314,19 +334,36 @@ def denoise(x: np.ndarray, sr: int, noise_psd: np.ndarray,
         g = _movavg(g, 1, 3)
         g = _movavg(g, 0, 3)
         rec = np.fft.irfft(S * g[:, :, None], n=NFFT, axis=1).astype(np.float32) * win[:, None]
-        base = f0 * HOP
+        out = np.zeros(((f1 - f0) * HOP + NFFT, ch), dtype=np.float32)
+        nfb = f1 - f0
         for c in range(ch):
-            seg = _ola(rec[:, :, c], HOP, NFFT, (f1 - f0) * HOP + NFFT)
-            end = min(n, base + len(seg))
-            y[base:end, c] += seg[: end - base]
-    y /= cola
+            rr = rec[:, :, c].reshape(nfb, NFFT // HOP, HOP)
+            for j in range(NFFT // HOP):
+                out[j * HOP: j * HOP + nfb * HOP, c] += rr[:, j, :].reshape(-1)
+        out /= cola
+        out[:NFFT] += pending
+        last = f1 >= nf_total
+        if last:
+            chunk = out
+        else:
+            chunk = out[:-NFFT]
+            pending = out[-NFFT:].copy()
+        if fh:
+            fh.write(np.ascontiguousarray(chunk, dtype="<f4").tobytes())
+        else:
+            base = f0 * HOP
+            end_i = min(n, base + len(chunk))
+            y[base:end_i] += chunk[: end_i - base]
+    if fh:
+        fh.close()
+        return None
     return y
 
 
 # ------------------------------------------------------------- edit plan ---
 
 def plan_edits(x: np.ndarray, sr: int, silence_mode: str = "natural",
-               breath_mode: str = "strong") -> dict:
+               breath_mode: str = "strong", gap_s: float = None) -> dict:
     """Decide which parts are speech, which are breaths, which are silence."""
     db, hop = frame_db(x, sr)
     n = len(db)
@@ -339,11 +376,29 @@ def plan_edits(x: np.ndarray, sr: int, silence_mode: str = "natural",
     # close tiny holes inside words
     voiced = _bool_dilate(voiced, 3) & _bool_erode(voiced, 1)
 
-    keep_gap = {"natural": 0.38, "tight": 0.22, "verytight": 0.12}.get(silence_mode, 0.38)
-    pad = {"natural": 0.13, "tight": 0.09, "verytight": 0.06}.get(silence_mode, 0.13)
+    if gap_s is not None:
+        gap_s = max(0.0, min(0.5, float(gap_s)))
+        keep_gap = gap_s
+        pad = max(0.04, gap_s / 2.0)
+    else:
+        keep_gap = {"natural": 0.38, "tight": 0.22, "verytight": 0.12}.get(silence_mode, 0.38)
+        pad = {"natural": 0.13, "tight": 0.09, "verytight": 0.06}.get(silence_mode, 0.13)
 
     segs = _runs(voiced)
     segs = _merge_runs(segs, int(keep_gap * sr / hop))
+    # never cut where there is still audible energy (quiet word tails)
+    edge = floor + 4.0
+    grown = []
+    for a, b in segs:
+        ga, gb = a, b
+        lim = int(0.2 * sr / hop)
+        while ga > 0 and a - ga < lim and db[ga - 1] > edge:
+            ga -= 1
+        while gb < n - 1 and gb - b < lim and db[gb + 1] > edge:
+            gb += 1
+        grown.append((ga, gb))
+    segs = _merge_runs(grown, int(keep_gap * sr / hop))
+
     # trim each region a little so it starts on the word, then pad back
     regions = []
     for a, b in segs:
@@ -598,7 +653,14 @@ def limit(x: np.ndarray, sr: int, ceiling_db: float = -1.5) -> np.ndarray:
 
 
 def peak_db(x: np.ndarray) -> float:
-    p = float(np.max(np.abs(x))) if len(x) else 0.0
+    if not len(x):
+        return -120.0
+    p = 0.0
+    step = 8_000_000
+    for s0 in range(0, len(x), step):
+        v = float(np.abs(x[s0:s0 + step]).max())
+        if v > p:
+            p = v
     return 20 * math.log10(p) if p > 0 else -120.0
 
 
@@ -608,14 +670,15 @@ def noise_floor_db(x: np.ndarray, sr: int) -> float:
 
 
 def envelope(x: np.ndarray, points: int = 700):
-    mono = np.abs(x).max(axis=1) if x.ndim > 1 else np.abs(x)
-    if len(mono) == 0:
+    n = len(x)
+    if n == 0:
         return [0.0] * points
-    edges = np.linspace(0, len(mono), points + 1).astype(int)
+    edges = np.linspace(0, n, points + 1).astype(int)
     out = []
     for i in range(points):
         a, b = edges[i], max(edges[i] + 1, edges[i + 1])
-        out.append(float(mono[a:b].max()))
+        blk = x[a:b]
+        out.append(float(np.abs(blk).max()) if blk.size else 0.0)
     m = max(out) or 1.0
     return [round(v / m, 4) for v in out]
 
@@ -643,7 +706,8 @@ def process(src: str, out_dir: str, params: dict, progress=None) -> dict:
     ch = 1 if info["ch"] == 1 else 2
 
     step(4, "فك الترميز")
-    x = decode(src, sr, ch, out_dir)
+    max_seconds = params.get("max_seconds")
+    x = decode(src, sr, ch, out_dir, max_seconds=max_seconds)
     if len(x) * x.shape[1] * 4 * 3 > 1.6e9 and x.shape[1] == 2:
         x = np.ascontiguousarray(x.mean(axis=1, keepdims=True, dtype=np.float32))
         ch = 1
@@ -662,8 +726,11 @@ def process(src: str, out_dir: str, params: dict, progress=None) -> dict:
     if denoise_on:
         psd = estimate_noise_psd(x, sr)
         strength = float(params.get("denoise_strength", 1.5))
-        x = denoise(x, sr, psd, strength=strength, floor_db=-20.0,
-                    out_path=os.path.join(out_dir, "dn.f32"))
+        dn_path = os.path.join(out_dir, "dn.f32")
+        denoise(x, sr, psd, strength=strength, floor_db=-20.0, out_path=dn_path)
+        del x
+        x = np.fromfile(dn_path, dtype="<f4")
+        x = x[: (x.size // ch) * ch].reshape(-1, ch)
         nf_post = noise_floor_db(x, sr)
         l_post = lufs(x, sr)
         noise_gain = (nf_pre - l_pre) - (nf_post - l_post)
@@ -671,7 +738,9 @@ def process(src: str, out_dir: str, params: dict, progress=None) -> dict:
         noise_gain = 0.0
 
     step(38, "تحليل الكلام والنفس")
-    plan = plan_edits(x, sr, params.get("silence", "natural"), params.get("breaths", "strong"))
+    gap = params.get("gap")
+    plan = plan_edits(x, sr, params.get("silence", "natural"), params.get("breaths", "strong"),
+                      gap_s=None if gap is None else float(gap))
     db = plan.pop("db", None)
     del db
 
@@ -727,6 +796,7 @@ def process(src: str, out_dir: str, params: dict, progress=None) -> dict:
         "breath_mode": params.get("breaths", "strong"),
         "breath_att_db": plan["att_db"],
         "silence_mode": params.get("silence", "natural"),
+        "gap": round(plan["keep_gap"], 3),
         "hum": hum["hum"],
         "hum_db": hum["hum_db"],
         "lufs_before": round(lufs_before, 1),
