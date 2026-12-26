@@ -85,8 +85,8 @@ st.markdown(
     """
 <div class="hero">
   <h1>🎙️ استوديو التعليق الصوتي</h1>
-  <p>ارفع التعليق الصوتي، جرّب الإعدادات على أول ٢٠ ثانية في ثواني، ولما تعجبك طبّقها على الملف كله.
-  الصمت بيتقص، أنفاس النفس بتتخفف، الضوضاء والهمهمة بتتشال، والمستوى بيتوحد ويطلع WAV و MP3.</p>
+  <p>ارفع التعليق الصوتي، وجرّب الإعدادات على أول عشرين ثانية قبل ما تعالج الملف كله.<br>
+  الصمت بيتقص بشكل طبيعي، والأنفاس بتتخفف، والضوضاء والهمهمة بتتشال، والمستوى بيتوحد.</p>
 </div>
 """,
     unsafe_allow_html=True,
@@ -190,7 +190,7 @@ with c2:
                             format_func=lambda v: iso("\u2212" + v[1:] + " LUFS"))
 
 gap = st.slider("مدة الفاصل بين الجمل (ثانية)", 0.0, 0.5, 0.05, 0.01,
-                help="٠ = جملة ورا جملة على طول. ٠.٠٥ افتراضي. كبّرها لو عايز نفس أطول بين الجمل.")
+                help="صفر يعني جملة ورا جملة على طول. القيمة الافتراضية صغيرة. كبّرها لو عايز نفس أطول بين الجمل.")
 
 params = {"silence": silence, "breaths": breaths, "denoise": denoise,
           "loudness": float(loudness), "compress": "on", "gap": float(gap)}
@@ -228,8 +228,7 @@ if pv:
     x2.metric("صمت اتشال", iso(str(m['silence_pct']) + "%"))
     x3.metric("أنفاس", iso(m["breaths"]))
     x4.metric("المستوى", iso(str(m['lufs_after']) + " LUFS"))
-    st.caption(f"الفاصل المستخدم {iso(m['gap'])} ثانية · اتعملت في {iso(format(pv['took'], '.1f'))} ثانية. "
-               "لو غيّرت أي إعداد اضغط «معاينة» تاني، ولما تعتمدها اضغط «طبّق على الملف كله».")
+    st.caption("اتعملت في " + iso(format(pv['took'], '.1f')) + " ثانية. غيّر الإعدادات ثم اضغط «معاينة»، ولما تعجبك اضغط «طبّق على الملف كله».")
 
 if full_clicked and up is not None:
     src = st.session_state.src
@@ -262,8 +261,9 @@ if res:
     b4.metric("تقليل الضوضاء", iso(str(max(0, round(m['noise_gain_db']))) + " dB"))
     b5.metric("المستوى", iso(str(m['lufs_after']) + " LUFS"))
 
-    chips = [f"الفاصل {iso(m['gap'])} ث", f"النفس: {m['breath_mode']}",
-             f"أعلى قمة {iso(str(m['peak_after']) + ' dB')}"]
+    chips = [f"الفاصل {iso(m['gap'])} ثانية",
+             "النفس: " + {"strong": "قوي", "soft": "خفيف", "mute": "حذف تام", "off": "بدون"}.get(m["breath_mode"], m["breath_mode"]),
+             "أعلى قمة " + iso(str(m['peak_after']) + ' dB')]
     if m.get("hum"):
         chips.append(f"همهمة {iso(format(m['hum'], '.0f'))} هرتز اتشالت")
     st.caption(" · ".join(chips))
