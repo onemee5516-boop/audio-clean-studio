@@ -23,6 +23,7 @@ html, body, .stApp { direction: rtl; }
 [data-testid="stMetricValue"], [data-testid="stAlert"], .stAlert { direction: rtl; text-align: right; }
 input, textarea, [data-baseweb="select"] { direction: rtl; text-align: right; }
 [data-testid="stSliderTickBar"] { direction: rtl; }
+[data-testid="stFileUploaderDropzoneInstructions"] small { display: none !important; }
 .stButton button, .stDownloadButton button { direction: rtl; }
 </style>
 """
@@ -92,6 +93,11 @@ def wave_svg(vals, color="#22d3ee", h=72, w=800):
             f'<polygon points="{pts}" fill="{color}" fill-opacity="0.85"/></svg>')
 
 
+def iso(txt):
+    """Isolate a Latin/numeric token inside Arabic text (U+2066 … U+2069)."""
+    return "\u2066" + str(txt) + "\u2069"
+
+
 def human(n):
     n = float(n)
     for u in ("بايت", "كيلو", "ميجا", "جيجا"):
@@ -107,9 +113,16 @@ def mmss(s):
 
 
 up = st.file_uploader(
-    "ارفع ملف التعليق الصوتي (WAV / MP3 / M4A / AAC / OGG / FLAC)",
+    "ارفع ملف التعليق الصوتي",
     type=["wav", "mp3", "m4a", "aac", "ogg", "flac", "wma", "opus"],
     accept_multiple_files=False,
+)
+
+st.markdown(
+    '<div style="direction:rtl;text-align:right;color:#8b97a8;font-size:12.5px;margin:-4px 0 12px">'
+    'لحد ٢٠٠ ميجا للملف · <span dir="ltr" style="unicode-bidi:isolate">'
+    'WAV / MP3 / M4A / AAC / OGG / FLAC</span></div>',
+    unsafe_allow_html=True,
 )
 
 if up is not None:
@@ -132,7 +145,7 @@ if up is not None:
         st.session_state.res = None
         st.session_state.preview = None
     src = st.session_state.src
-    st.caption(f"📁 {src['name']} · {human(src['size'])}")
+    st.caption(f"📁 {iso(src['name'])} · {human(src['size'])}")
 
 c1, c2 = st.columns(2)
 with c1:
@@ -146,7 +159,7 @@ with c2:
                            format_func=lambda v: {"strong": "قوي", "soft": "خفيف",
                                                   "mute": "حذف تام", "off": "بدون"}[v])
     loudness = st.selectbox("مستوى الصوت النهائي", ["-16", "-14", "-18"],
-                            format_func=lambda v: f"{v} LUFS")
+                            format_func=lambda v: iso("\u2212" + v[1:] + " LUFS"))
 
 gap = st.slider("مدة الفاصل بين الجمل (ثانية)", 0.0, 0.5, 0.05, 0.01,
                 help="٠ = جملة ورا جملة على طول. ٠.٠٥ افتراضي. كبّرها لو عايز نفس أطول بين الجمل.")
@@ -164,15 +177,17 @@ if preview_clicked and up is not None:
     src = st.session_state.src
     work = os.path.join(src["dir"], "preview")
     os.makedirs(work, exist_ok=True)
-    bar = st.progress(0, text="بجهّز المعاينة")
+    ph = st.empty()
+    bar = ph.progress(0, text="بجهّز المعاينة")
     t0 = time.time()
     try:
         m = ac.process(src["path"], work, dict(params, max_seconds=20),
                        progress=lambda p, msg: bar.progress(min(99, int(p)), text=msg))
-        bar.progress(100, text="المعاينة جاهزة")
+        ph.empty()
         st.session_state.preview = {"metrics": m, "work": work, "params": dict(params),
                                     "took": time.time() - t0}
     except Exception as exc:  # noqa: BLE001
+        ph.empty()
         st.error("حصل خطأ في المعاينة: " + str(exc)[:300])
 
 pv = st.session_state.preview
@@ -181,44 +196,48 @@ if pv:
     st.markdown("**المعاينة (أول ٢٠ ثانية بالإعدادات الحالية)**")
     st.audio(os.path.join(pv["work"], "clean.mp3"))
     x1, x2, x3, x4 = st.columns(4)
-    x1.metric("المدة", f"{mmss(m['duration_out'])} / {mmss(m['duration_in'])}")
-    x2.metric("صمت اتشال", f"{m['silence_pct']}%")
-    x3.metric("أنفاس", m["breaths"])
-    x4.metric("المستوى", f"{m['lufs_after']} LUFS")
-    st.caption(f"الفاصل المستخدم {m['gap']} ثانية · اتعملت في {pv['took']:.1f} ثانية. "
+    x1.metric("المدة", iso(mmss(m['duration_out']) + " / " + mmss(m['duration_in'])))
+    x2.metric("صمت اتشال", iso(str(m['silence_pct']) + "%"))
+    x3.metric("أنفاس", iso(m["breaths"]))
+    x4.metric("المستوى", iso(str(m['lufs_after']) + " LUFS"))
+    st.caption(f"الفاصل المستخدم {iso(m['gap'])} ثانية · اتعملت في {iso(format(pv['took'], '.1f'))} ثانية. "
                "لو غيّرت أي إعداد اضغط «معاينة» تاني، ولما تعتمدها اضغط «طبّق على الملف كله».")
 
 if full_clicked and up is not None:
     src = st.session_state.src
     work = os.path.join(src["dir"], "full")
     os.makedirs(work, exist_ok=True)
-    bar = st.progress(0, text="بجهّز الملف كله")
+    ph = st.empty()
+    bar = ph.progress(0, text="بجهّز الملف كله")
     t0 = time.time()
     try:
         m = ac.process(src["path"], work, dict(params),
                        progress=lambda p, msg: bar.progress(min(99, int(p)), text=msg))
-        bar.progress(100, text="تم")
+        ph.empty()
         st.session_state.res = {"metrics": m, "work": work, "took": time.time() - t0,
                                 "src": src["path"], "size": src["size"]}
     except Exception as exc:  # noqa: BLE001
+        ph.empty()
         st.error("حصل خطأ: " + str(exc)[:300])
 
 res = st.session_state.res
 if res:
     m = res["metrics"]
-    st.success(f"خلصت في {res['took']:.0f} ثانية — {mmss(m['duration_in'])} بقت {mmss(m['duration_out'])}.")
+    st.success("خلصت في " + iso(format(res['took'], '.0f')) + " ثانية — "
+               + iso(mmss(m['duration_in'])) + " بقت " + iso(mmss(m['duration_out'])) + ".")
     a1, a2, a3 = st.columns(3)
-    a1.metric("المدة قبل", mmss(m["duration_in"]))
-    a2.metric("المدة بعد", mmss(m["duration_out"]))
-    a3.metric("صمت اتشال", f"{m['silence_pct']}%")
+    a1.metric("المدة قبل", iso(mmss(m["duration_in"])))
+    a2.metric("المدة بعد", iso(mmss(m["duration_out"])))
+    a3.metric("صمت اتشال", iso(str(m['silence_pct']) + "%"))
     b3, b4, b5 = st.columns(3)
-    b3.metric("أنفاس معالَجة", m["breaths"])
-    b4.metric("تقليل الضوضاء", f"{max(0, round(m['noise_gain_db']))} dB")
-    b5.metric("المستوى", f"{m['lufs_after']} LUFS")
+    b3.metric("أنفاس معالَجة", iso(m["breaths"]))
+    b4.metric("تقليل الضوضاء", iso(str(max(0, round(m['noise_gain_db']))) + " dB"))
+    b5.metric("المستوى", iso(str(m['lufs_after']) + " LUFS"))
 
-    chips = [f"الفاصل {m['gap']} ث", f"النفس: {m['breath_mode']}", f"أعلى قمة {m['peak_after']} dB"]
+    chips = [f"الفاصل {iso(m['gap'])} ث", f"النفس: {m['breath_mode']}",
+             f"أعلى قمة {iso(str(m['peak_after']) + ' dB')}"]
     if m.get("hum"):
-        chips.append(f"همهمة {m['hum']:.0f} هرتز اتشالت")
+        chips.append(f"همهمة {iso(format(m['hum'], '.0f'))} هرتز اتشالت")
     st.caption(" · ".join(chips))
 
     st.markdown("**قبل / بعد**")
