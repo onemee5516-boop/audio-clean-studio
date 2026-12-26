@@ -16,6 +16,25 @@ st.set_page_config(page_title="استوديو التعليق الصوتي", page
 RTL_CSS = """
 <style>
 html, body, .stApp { direction: rtl; }
+:root, .stApp {
+  --primary-color: #6366f1;
+  --background-color: #080b12;
+  --secondary-background-color: #0f1520;
+  --text-color: #e8edf5;
+}
+[data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main { background-color: #080b12 !important; }
+[data-baseweb="select"] > div { background-color: #0b111a !important; border-color: #1e2836 !important; }
+[data-baseweb="select"] div, [data-baseweb="select"] span, [data-baseweb="select"] input { color: #e8edf5 !important; }
+[data-baseweb="popover"], [data-baseweb="popover"] ul, [data-baseweb="menu"] { background-color: #0f1520 !important; }
+[role="option"] { color: #e8edf5 !important; }
+[data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p { color: #9aa7b8 !important; }
+[data-testid="stFileUploaderDropzone"] { background-color: #0b111a !important; border-color: #2b3648 !important; }
+[data-testid="stFileUploaderDropzone"] button { background-color: #1b2432 !important; border-color: #2b3648 !important; }
+[data-testid="stFileUploaderDropzone"] button, [data-testid="stFileUploaderDropzone"] span { color: #e8edf5 !important; }
+button[kind="primary"] { background: linear-gradient(120deg, #818cf8, #22d3ee) !important; border: 0 !important; }
+button[kind="primary"], button[kind="primary"] * { color: #06121c !important; }
+[data-testid="stSlider"] [role="slider"] { background-color: #22d3ee !important; }
+[data-testid="stSlider"] div[data-baseweb="slider"] div { background-color: #22d3ee !important; }
 [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main, .main, .block-container,
 [data-testid="stVerticalBlock"], [data-testid="stHorizontalBlock"], [data-testid="stTabs"] { direction: rtl; }
 .stMarkdown, .stMarkdown p, .stMarkdown li, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3,
