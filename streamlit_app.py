@@ -148,7 +148,7 @@ up = st.file_uploader(
 
 st.markdown(
     '<div style="direction:rtl;text-align:right;color:#8b97a8;font-size:12.5px;margin:-4px 0 12px">'
-    'لحد ٢٠٠ ميجا للملف · <span dir="ltr" style="unicode-bidi:isolate">'
+    'لحد ٣٠٠ ميجا للملف · <span dir="ltr" style="unicode-bidi:isolate">'
     'WAV / MP3 / M4A / AAC / OGG / FLAC</span></div>',
     unsafe_allow_html=True,
 )
