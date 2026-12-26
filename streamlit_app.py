@@ -23,6 +23,7 @@ html, body, .stApp { direction: rtl; }
   --text-color: #e8edf5;
 }
 [data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main { background-color: #080b12 !important; }
+[data-testid="stSlider"] div[class*="efbyxod5"] { background-image: none !important; background-color: #2b3648 !important; }
 [data-testid="stSlider"] div[class*="efbyxod3"] { background-color: #22d3ee !important; }
 [data-testid="stSlider"] [data-testid="stSliderThumbValue"] { color: #e8edf5 !important; }
 [data-testid="stSelectbox"] .react-aria-ComboBox > div[role="group"] { background-color: #0b111a !important; border-color: #1e2836 !important; }
