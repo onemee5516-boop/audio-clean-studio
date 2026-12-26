@@ -23,6 +23,14 @@ html, body, .stApp { direction: rtl; }
   --text-color: #e8edf5;
 }
 [data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main { background-color: #080b12 !important; }
+[data-testid="stSlider"] div[class*="efbyxod3"] { background-color: #22d3ee !important; }
+[data-testid="stSlider"] [data-testid="stSliderThumbValue"] { color: #e8edf5 !important; }
+[data-testid="stSelectbox"] .react-aria-ComboBox > div[role="group"] { background-color: #0b111a !important; border-color: #1e2836 !important; }
+[data-testid="stSelectbox"] input { color: #e8edf5 !important; }
+[data-testid="stSelectbox"] svg { color: #9aa7b8 !important; fill: #9aa7b8 !important; }
+.react-aria-Popover, [role="listbox"] { background-color: #0f1520 !important; }
+[role="option"] { color: #e8edf5 !important; }
+[role="option"][data-focused="true"], [role="option"][data-hovered="true"] { background-color: #1b2432 !important; }
 [data-baseweb="select"] > div { background-color: #0b111a !important; border-color: #1e2836 !important; }
 [data-baseweb="select"] div, [data-baseweb="select"] span, [data-baseweb="select"] input { color: #e8edf5 !important; }
 [data-baseweb="popover"], [data-baseweb="popover"] ul, [data-baseweb="menu"] { background-color: #0f1520 !important; }
